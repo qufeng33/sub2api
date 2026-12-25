@@ -122,3 +122,43 @@ func TestOpenCodeGatewayAppliesMappedModelOnAllIngresses(t *testing.T) {
 		})
 	}
 }
+
+func TestChatCompletionsUpstreamParallelToolCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, body, wantParallel string
+	}{
+		{"messages without tools", "/v1/messages", `{"model":"opencode/glm-5.3","max_tokens":32,"messages":[{"role":"user","content":"hi"}]}`, ""},
+		{"responses without tools", "/v1/responses", `{"model":"opencode/glm-5.3","input":"hi","parallel_tool_calls":true}`, ""},
+		{"empty tools", "/v1/chat/completions", `{"model":"opencode/glm-5.3","messages":[{"role":"user","content":"hi"}],"tools":[],"parallel_tool_calls":false}`, ""},
+		{"explicit false with tools", "/v1/responses", `{"model":"opencode/glm-5.3","input":"hi","tools":[{"type":"function","name":"lookup","parameters":{"type":"object"}}],"parallel_tool_calls":false}`, "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			account := openCodeMappedTestAccount()
+			upstream := &httpUpstreamRecorder{resp: &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"id":"chatcmpl_test","object":"chat.completion","model":"glm-5.3","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`)),
+			}}
+			svc := &OpenAIGatewayService{cfg: rawChatCompletionsTestConfig(), httpUpstream: upstream}
+			body := []byte(tc.body)
+			c := adaptiveProtocolTestContext(tc.path, body)
+			var err error
+			switch tc.path {
+			case "/v1/messages":
+				_, err = svc.ForwardAsAnthropic(context.Background(), c, account, body, "", "")
+			case "/v1/responses":
+				SetOpenAIClientTransport(c, OpenAIClientTransportHTTP)
+				_, err = svc.Forward(context.Background(), c, account, body)
+			case "/v1/chat/completions":
+				_, err = svc.ForwardAsChatCompletions(context.Background(), c, account, body, "", "")
+			}
+			require.NoError(t, err)
+			require.Equal(t, "/zen/v1/chat/completions", upstream.lastReq.URL.Path)
+			require.Equal(t, "glm-5.3", gjson.GetBytes(upstream.lastBody, "model").String())
+			require.Equal(t, tc.wantParallel, gjson.GetBytes(upstream.lastBody, "parallel_tool_calls").Raw)
+			if tc.wantParallel != "" {
+				require.Equal(t, "lookup", gjson.GetBytes(upstream.lastBody, "tools.0.function.name").String())
+			}
+		})
+	}
+}
