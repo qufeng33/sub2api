@@ -120,7 +120,7 @@ func TestOpenAIReasoningUsageHTTPBridge(t *testing.T) {
 				request := []byte(`{"type":"response.create","model":"gpt-5.1","stream":` + stream + `,"input":"hi"}`)
 				var terminal []byte
 				result, err := svc.proxyOpenAIWSHTTPBridgeTurn(context.Background(), c, account, "test-token", request, len(request),
-					"gpt-5.1", "", "", "", "", 1, func(message []byte) error {
+					"gpt-5.1", "", "", "", "", 1, nil, func(message []byte) error {
 						if gjson.GetBytes(message, "type").String() == "response.completed" {
 							terminal = append([]byte(nil), message...)
 						}
